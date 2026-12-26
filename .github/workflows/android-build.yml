@@ -73,6 +73,31 @@ jobs:
           test -f gradle/wrapper/gradle-wrapper.jar
           test -f app/src/main/AndroidManifest.xml
 
+      - name: Prepare debug keystore
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ -f "debug.keystore" ]; then
+            echo "Using existing debug.keystore."
+          elif [ -f "debug.keystore.base64" ]; then
+            echo "Decoding debug.keystore from debug.keystore.base64..."
+            tr -d '\r\n' < debug.keystore.base64 | base64 -d > debug.keystore
+          else
+            echo "Generating ephemeral standard Android debug keystore..."
+            keytool -genkeypair -v \
+              -keystore debug.keystore \
+              -storepass android \
+              -alias androiddebugkey \
+              -keypass android \
+              -keyalg RSA \
+              -keysize 2048 \
+              -validity 10000 \
+              -dname "CN=Android Debug,O=Android,C=US"
+          fi
+          test -s debug.keystore
+          keytool -list -keystore debug.keystore -storepass android -alias androiddebugkey > /dev/null
+          echo "Debug keystore validated successfully."
+
       - name: Setup Gradle cache
         uses: gradle/actions/setup-gradle@v4
 
