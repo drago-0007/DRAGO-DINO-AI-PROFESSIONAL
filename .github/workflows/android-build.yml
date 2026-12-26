@@ -17,16 +17,16 @@ jobs:
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Set up JDK 21
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@v6
         with:
           distribution: temurin
           java-version: '21'
 
       - name: Set up Android SDK
-        uses: android-actions/setup-android@v3
+        uses: android-actions/setup-android@v4
         with:
           cmdline-tools-version: '13114758'
           accept-android-sdk-licenses: true
@@ -100,7 +100,9 @@ jobs:
           echo "Debug keystore validated."
 
       - name: Setup Gradle cache
-        uses: gradle/actions/setup-gradle@v4
+        uses: gradle/actions/setup-gradle@v6
+        with:
+          cache-provider: 'basic'
 
       - name: Clean build outputs
         run: ./gradlew --no-daemon clean
@@ -146,7 +148,7 @@ jobs:
           echo "apk_path=$APK_PATH" >> "$GITHUB_OUTPUT"
 
       - name: Upload Debug APK artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: drago-dino-ai-debug-apk
           path: ${{ steps.verify_debug_apk.outputs.apk_path }}
@@ -155,7 +157,7 @@ jobs:
 
       - name: Upload test & lint reports
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: drago-dino-ai-debug-reports
           path: |
@@ -171,7 +173,7 @@ jobs:
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Check release signing secrets
         id: check_secrets
@@ -198,14 +200,14 @@ jobs:
 
       - name: Set up JDK 21
         if: steps.check_secrets.outputs.configured == 'true'
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@v6
         with:
           distribution: temurin
           java-version: '21'
 
       - name: Set up Android SDK
         if: steps.check_secrets.outputs.configured == 'true'
-        uses: android-actions/setup-android@v3
+        uses: android-actions/setup-android@v4
         with:
           cmdline-tools-version: '13114758'
           accept-android-sdk-licenses: true
@@ -239,7 +241,9 @@ jobs:
 
       - name: Setup Gradle cache
         if: steps.check_secrets.outputs.configured == 'true'
-        uses: gradle/actions/setup-gradle@v4
+        uses: gradle/actions/setup-gradle@v6
+        with:
+          cache-provider: 'basic'
 
       - name: Decode release keystore into temporary runner path
         if: steps.check_secrets.outputs.configured == 'true'
@@ -296,7 +300,7 @@ jobs:
 
       - name: Upload Signed Release APK artifact
         if: steps.check_secrets.outputs.configured == 'true'
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: drago-dino-ai-release-apk
           path: ${{ steps.verify_release_apk.outputs.apk_path }}
