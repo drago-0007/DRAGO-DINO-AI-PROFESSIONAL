@@ -92,13 +92,28 @@ class AccessibilityControllerTest {
     }
 
     @Test
-    fun `dispatchSafeTap refuses gestures when disconnected or Chrome is backgrounded`() {
+    fun `dispatchSafeTap refuses gestures when disconnected idle or Chrome is backgrounded`() {
         assertFalse(AccessibilityController.dispatchSafeTap(100f, 100f))
 
         val service = DinoAccessibilityService()
         AccessibilityController.attach(service)
-        // Chrome is NOT in foreground yet
+        // Session not started and Chrome not in foreground
         assertFalse(AccessibilityController.dispatchSafeTap(100f, 100f))
+
+        // Chrome is in foreground, but user has NOT started an automation session
+        AccessibilityController.onForegroundPackageChanged("com.android.chrome")
+        assertTrue(AccessibilityController.chromeInForeground.value)
+        assertFalse(AccessibilityController.isSessionActive())
+        assertFalse(AccessibilityController.dispatchSafeTap(100f, 100f))
+
+        // Non-Chrome foreground clears Chrome flag immediately
+        AccessibilityController.onForegroundPackageChanged("com.android.settings")
+        assertFalse(AccessibilityController.chromeInForeground.value)
+
+        // Detach always clears active session state
+        AccessibilityController.setSessionActive(true)
+        AccessibilityController.detach(service)
+        assertFalse(AccessibilityController.isSessionActive())
     }
 
     @Test

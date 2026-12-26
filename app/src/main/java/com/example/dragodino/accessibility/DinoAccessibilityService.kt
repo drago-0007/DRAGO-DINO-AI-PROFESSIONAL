@@ -32,18 +32,29 @@ object AccessibilityController {
     private val _lastError = MutableStateFlow<String?>(null)
     val lastError: StateFlow<String?> = _lastError.asStateFlow()
 
-    private val _currentForegroundPackage = MutableStateFlow<String?>(null)
-    val currentForegroundPackage: StateFlow<String?> = _currentForegroundPackage.asStateFlow()
-
     private val _chromeInForeground = MutableStateFlow(false)
     val chromeInForeground: StateFlow<Boolean> = _chromeInForeground.asStateFlow()
 
     private var serviceRef: WeakReference<DinoAccessibilityService>? = null
+    private val sessionActive = AtomicBoolean(false)
     private val gestureInFlight = AtomicBoolean(false)
     private val gestureStartedAtMs = AtomicLong(0L)
     private var everConnected = false
 
     private const val GESTURE_WATCHDOG_MS = 600L
+
+    /**
+     * Enables or disables gesture dispatch strictly for the lifetime of an explicitly started,
+     * unpaused Chrome Dino automation session.
+     */
+    fun setSessionActive(active: Boolean) {
+        sessionActive.set(active)
+        if (!active) {
+            clearGestureLock()
+        }
+    }
+
+    internal fun isSessionActive(): Boolean = sessionActive.get()
 
     internal fun attach(service: DinoAccessibilityService) {
         serviceRef = WeakReference(service)
@@ -60,6 +71,7 @@ object AccessibilityController {
             }
             _isConnected.value = false
             _chromeInForeground.value = false
+            sessionActive.set(false)
             clearGestureLock()
             _linkState.value = if (everConnected) {
                 AccessibilityLinkState.DISCONNECTED
@@ -73,7 +85,7 @@ object AccessibilityController {
     }
 
     internal fun onForegroundPackageChanged(packageName: String?) {
-        _currentForegroundPackage.value = packageName
+        // Store only the Chrome boolean; never retain or log names of other apps.
         _chromeInForeground.value = ChromeLauncher.isChromePackage(packageName)
     }
 
@@ -150,8 +162,9 @@ object AccessibilityController {
     /**
      * Dispatches a single tap at absolute screen coordinates ONLY if:
      * 1. Service is actively connected
-     * 2. Google Chrome is currently in the foreground
-     * 3. No overlapping gesture is already in flight (with stale-callback watchdog recovery)
+     * 2. An explicit user-started Chrome Dino session is active and unpaused
+     * 3. Google Chrome is currently in the foreground
+     * 4. No overlapping gesture is already in flight (with stale-callback watchdog recovery)
      */
     fun dispatchSafeTap(
         screenX: Float,
@@ -161,8 +174,12 @@ object AccessibilityController {
         onCompleted: (Boolean) -> Unit = {}
     ): Boolean {
         val service = serviceRef?.get() ?: return false
+        if (!sessionActive.get()) {
+            Log.w(TAG, "Blocked tap: no active automation session")
+            return false
+        }
         if (!_chromeInForeground.value) {
-            Log.w(TAG, "Blocked tap: Chrome is not in foreground (${_currentForegroundPackage.value})")
+            Log.w(TAG, "Blocked tap: Chrome is not in foreground")
             return false
         }
 
@@ -220,10 +237,10 @@ object AccessibilityController {
     internal fun resetForTesting() {
         serviceRef = null
         everConnected = false
+        sessionActive.set(false)
         _isConnected.value = false
         _linkState.value = AccessibilityLinkState.PERMISSION_REQUIRED
         _lastError.value = null
-        _currentForegroundPackage.value = null
         _chromeInForeground.value = false
         clearGestureLock()
     }

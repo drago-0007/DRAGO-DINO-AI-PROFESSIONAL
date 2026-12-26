@@ -114,6 +114,7 @@ class DinoCaptureService : Service() {
                         decisionEngine.stateMachine.currentState == EngineState.PLAYING
                     ) {
                         decisionEngine.stateMachine.transitionTo(EngineState.PAUSED)
+                        AccessibilityController.setSessionActive(false)
                         bridge.setEngineState(EngineState.PAUSED)
                         bridge.log(
                             LogSeverity.WARN,
@@ -148,6 +149,7 @@ class DinoCaptureService : Service() {
 
             ACTION_PAUSE -> {
                 if (decisionEngine.stateMachine.transitionTo(EngineState.PAUSED)) {
+                    AccessibilityController.setSessionActive(false)
                     bridge.setEngineState(EngineState.PAUSED)
                     bridge.log(LogSeverity.INFO, TAG, "Automation paused")
                     updateNotification("Paused — tap Resume to continue")
@@ -156,6 +158,7 @@ class DinoCaptureService : Service() {
 
             ACTION_RESUME -> {
                 if (!AccessibilityController.chromeInForeground.value) {
+                    AccessibilityController.setSessionActive(false)
                     bridge.log(
                         LogSeverity.WARN,
                         TAG,
@@ -163,6 +166,7 @@ class DinoCaptureService : Service() {
                     )
                     bridge.setLastError("Open Google Chrome (chrome://dino) before resuming.")
                 } else if (decisionEngine.stateMachine.transitionTo(EngineState.CALIBRATING)) {
+                    AccessibilityController.setSessionActive(true)
                     bridge.setLastError(null)
                     bridge.setEngineState(EngineState.CALIBRATING)
                     bridge.log(LogSeverity.INFO, TAG, "Resuming — revalidating Chrome Dino screen")
@@ -254,6 +258,7 @@ class DinoCaptureService : Service() {
             configureVirtualDisplaySurface(projection, capW, capH, handler)
 
             decisionEngine.stateMachine.transitionTo(EngineState.CALIBRATING)
+            AccessibilityController.setSessionActive(true)
             bridge.setEngineState(EngineState.CALIBRATING)
             bridge.updateStartupStep(6, StartupStepState.PASSED, "Capturing ${capW}x${capH}")
             bridge.updateStartupStep(7, StartupStepState.ACTIVE, "Waiting for Chrome Dino screen")
@@ -450,6 +455,7 @@ class DinoCaptureService : Service() {
             }
 
             is DecisionAction.AutoPause -> {
+                AccessibilityController.setSessionActive(false)
                 bridge.log(LogSeverity.WARN, TAG, action.reason)
                 updateNotification("Auto-paused — Chrome left foreground")
                 action.reason
@@ -547,6 +553,7 @@ class DinoCaptureService : Service() {
     private fun stopSessionSafely(fromRevocation: Boolean) {
         if (isStopping) return
         isStopping = true
+        AccessibilityController.setSessionActive(false)
         decisionEngine.stateMachine.forceStop()
         saveSessionHistoryIfNeeded()
         cleanupCaptureResources()
@@ -715,6 +722,7 @@ class DinoCaptureService : Service() {
     }
 
     override fun onDestroy() {
+        AccessibilityController.setSessionActive(false)
         unregisterThermalListenerIfSupported()
         if (!isStopping) {
             stopSessionSafely(fromRevocation = false)
