@@ -238,6 +238,7 @@ fun SettingsScreen(
                     PermissionShortcutRow(
                         title = "Accessibility Service",
                         status = capabilities.accessibilityStatus,
+                        labelOverride = capabilities.accessibilityLinkState.label,
                         actionLabel = "OPEN",
                         onAction = onEnableAccessibility,
                         tag = "settings_accessibility_button"
@@ -414,7 +415,8 @@ private fun PermissionShortcutRow(
     actionLabel: String,
     onAction: () -> Unit,
     tag: String,
-    enabled: Boolean = true
+    enabled: Boolean = true,
+    labelOverride: String? = null
 ) {
     Row(
         modifier = Modifier
@@ -431,7 +433,7 @@ private fun PermissionShortcutRow(
                 style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
                 color = MaterialTheme.colorScheme.onSurface
             )
-            StatusPill(status = status)
+            StatusPill(status = status, labelOverride = labelOverride)
         }
         if (enabled) {
             TextButton(
@@ -474,7 +476,11 @@ private fun DiagnosticLine(label: String, value: String) {
         Text(
             text = value,
             style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurface
+            color = MaterialTheme.colorScheme.onSurface,
+            maxLines = 1,
+            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+            textAlign = androidx.compose.ui.text.style.TextAlign.End,
+            modifier = Modifier.weight(1f)
         )
     }
 }

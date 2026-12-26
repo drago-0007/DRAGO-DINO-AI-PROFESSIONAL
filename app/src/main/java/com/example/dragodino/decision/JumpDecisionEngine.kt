@@ -160,9 +160,13 @@ class JumpDecisionEngine(
             state == EngineState.INITIALIZING || state == EngineState.CALIBRATING ||
             state == EngineState.WAITING_FOR_GAME
         ) {
+            val startingFreshRun = state == EngineState.RESTARTING || state == EngineState.GAME_OVER
             stateMachine.transitionTo(EngineState.PLAYING)
-            if (state == EngineState.RESTARTING) {
+            if (startingFreshRun) {
                 restartAttemptCount = 0
+                lastJumpTimestampMs = 0L
+                lastJumpObstacleSignature = null
+                lastJumpObstacleDistNorm = -1f
             }
         }
 

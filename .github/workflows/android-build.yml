@@ -24,6 +24,43 @@ jobs:
 
       - name: Set up Android SDK
         uses: android-actions/setup-android@v3
+        with:
+          cmdline-tools-version: '13114758'
+          accept-android-sdk-licenses: true
+          packages: 'platform-tools'
+
+      - name: Install required Android SDK Platform 37 and Build Tools
+        shell: bash
+        run: |
+          set -euo pipefail
+          SDK_ROOT="${ANDROID_SDK_ROOT:-${ANDROID_HOME}}"
+          echo "Using Android SDK at: $SDK_ROOT"
+          yes | sdkmanager --sdk_root="$SDK_ROOT" --licenses > /dev/null || true
+
+          # Find and install platform 37 (handles stable or minor revision package IDs safely)
+          PLATFORM_PKG=$(sdkmanager --sdk_root="$SDK_ROOT" --list 2>/dev/null \
+            | awk '/platforms;android-37(\.[0-9]+)?([[:space:]]|$)/ {print $1; exit}')
+          if [ -z "${PLATFORM_PKG:-}" ]; then
+            PLATFORM_PKG=$(sdkmanager --sdk_root="$SDK_ROOT" --list 2>/dev/null \
+              | awk '/platforms;android-37/ {print $1; exit}')
+          fi
+          if [ -z "${PLATFORM_PKG:-}" ]; then
+            PLATFORM_PKG="platforms;android-37"
+          fi
+
+          # Find latest build-tools 37.x or fallback to 36.x / 35.x available in repo
+          BT_PKG=$(sdkmanager --sdk_root="$SDK_ROOT" --list 2>/dev/null \
+            | awk '/build-tools;37\./ {print $1}' | sort -V | tail -n 1 || true)
+          if [ -z "${BT_PKG:-}" ]; then
+            BT_PKG=$(sdkmanager --sdk_root="$SDK_ROOT" --list 2>/dev/null \
+              | awk '/build-tools;36\./ {print $1}' | sort -V | tail -n 1 || true)
+          fi
+          if [ -z "${BT_PKG:-}" ]; then
+            BT_PKG="build-tools;35.0.0"
+          fi
+
+          echo "Installing SDK packages: $PLATFORM_PKG $BT_PKG"
+          sdkmanager --sdk_root="$SDK_ROOT" "platform-tools" "$PLATFORM_PKG" "$BT_PKG"
 
       - name: Configure Gradle wrapper permissions
         run: chmod +x ./gradlew

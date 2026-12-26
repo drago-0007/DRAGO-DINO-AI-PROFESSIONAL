@@ -151,4 +151,51 @@ class JumpDecisionEngineTest {
         assertTrue(f3On is DecisionAction.TapRestart)
         assertEquals(EngineState.RESTARTING, engine.stateMachine.currentState)
     }
+
+    @Test
+    fun `transitioning from GAME_OVER to PLAYING resets jump memory and restart counter`() {
+        val engine = JumpDecisionEngine(
+            DinoStateMachine(EngineState.PLAYING),
+            DecisionConfig(gameOverConfirmFrames = 2, maxRestartAttempts = 3, baseJumpCooldownMs = 500L)
+        )
+        val firstCactus = makeCactus(dist = 0.16f, width = 0.05f)
+        val firstJump = engine.evaluate(
+            detection = makeDetection(timestampMs = 1000L, obstacle = firstCactus, speed = 0.8f),
+            nowMs = 1010L,
+            chromeInForeground = true,
+            autoRestartEnabled = false
+        )
+        assertTrue("Expected initial jump", firstJump is DecisionAction.Jump)
+
+        // Immediately enter GAME_OVER (within cooldown window)
+        engine.evaluate(
+            detection = makeDetection(timestampMs = 1060L, isGameOver = true, isRestartVisible = true),
+            nowMs = 1070L,
+            chromeInForeground = true,
+            autoRestartEnabled = true
+        )
+        val restart = engine.evaluate(
+            detection = makeDetection(timestampMs = 1120L, isGameOver = true, isRestartVisible = true),
+            nowMs = 1130L,
+            chromeInForeground = true,
+            autoRestartEnabled = true
+        )
+        assertTrue(restart is DecisionAction.TapRestart)
+        assertEquals(1, engine.restartAttempts)
+
+        // New run starts with an identical obstacle signature still within the old 500ms cooldown window
+        val freshRunJump = engine.evaluate(
+            detection = makeDetection(timestampMs = 1200L, obstacle = firstCactus, speed = 0.8f),
+            nowMs = 1210L,
+            chromeInForeground = true,
+            autoRestartEnabled = true
+        )
+        assertEquals(EngineState.PLAYING, engine.stateMachine.currentState)
+        assertEquals(0, engine.restartAttempts)
+        assertTrue(
+            "Expected fresh-run jump not to be suppressed by previous run's cooldown/signature",
+            freshRunJump is DecisionAction.Jump
+        )
+    }
 }
+

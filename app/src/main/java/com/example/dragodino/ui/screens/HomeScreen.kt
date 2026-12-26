@@ -218,7 +218,7 @@ private fun BrandHeroCard(
     Box(
         modifier = Modifier
             .fillMaxWidth()
-            .height(148.dp)
+            .heightIn(min = 148.dp)
             .clip(RoundedCornerShape(16.dp))
             .border(1.dp, accent.copy(alpha = 0.45f), RoundedCornerShape(16.dp))
             .background(DragoVoid)
@@ -270,16 +270,20 @@ private fun BrandHeroCard(
                             .clip(RoundedCornerShape(10.dp))
                             .border(1.dp, accent.copy(alpha = 0.7f), RoundedCornerShape(10.dp))
                     )
-                    Column {
+                    Column(modifier = Modifier.weight(1f, fill = false)) {
                         Text(
                             text = stringResource(R.string.brand_title),
                             style = MaterialTheme.typography.headlineSmall,
-                            color = MaterialTheme.colorScheme.onSurface
+                            color = MaterialTheme.colorScheme.onSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                         Text(
                             text = "TARGET: chrome://dino",
                             style = MaterialTheme.typography.labelSmall,
-                            color = accent
+                            color = accent,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
                 }
@@ -512,7 +516,8 @@ private fun ReadinessPanel(
             icon = Icons.Outlined.AccessibilityNew,
             title = "Accessibility Service",
             detail = capabilities.accessibilityDetail,
-            status = capabilities.accessibilityStatus
+            status = capabilities.accessibilityStatus,
+            labelOverride = capabilities.accessibilityLinkState.label
         )
         Spacer(modifier = Modifier.height(8.dp))
         CapabilityRow(
@@ -591,7 +596,8 @@ private fun CapabilityRow(
     icon: androidx.compose.ui.graphics.vector.ImageVector,
     title: String,
     detail: String,
-    status: CapabilityStatus
+    status: CapabilityStatus,
+    labelOverride: String? = null
 ) {
     Row(
         modifier = Modifier
@@ -612,7 +618,9 @@ private fun CapabilityRow(
             Text(
                 text = title,
                 style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
-                color = MaterialTheme.colorScheme.onSurface
+                color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
             )
             Text(
                 text = detail,
@@ -622,7 +630,7 @@ private fun CapabilityRow(
                 overflow = TextOverflow.Ellipsis
             )
         }
-        StatusPill(status = status)
+        StatusPill(status = status, labelOverride = labelOverride)
     }
 }
 

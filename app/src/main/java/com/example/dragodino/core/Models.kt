@@ -31,6 +31,18 @@ enum class CapabilityStatus(val label: String) {
     ERROR("ERROR")
 }
 
+/**
+ * Explicit lifecycle state of DinoAccessibilityService for honest UI reporting.
+ */
+enum class AccessibilityLinkState(val label: String) {
+    PERMISSION_REQUIRED("PERMISSION REQUIRED"),
+    CONNECTING("CONNECTING"),
+    CONNECTED("CONNECTED"),
+    DISCONNECTED("DISCONNECTED"),
+    UNAVAILABLE("UNAVAILABLE"),
+    ERROR("ERROR")
+}
+
 enum class AppThemePreset(val id: String, val displayName: String, val tagline: String) {
     CYBER_CYAN("cyber_cyan", "Cyber Cyan", "Neon cyan & electric blue"),
     ELECTRIC_BLUE("electric_blue", "Electric Blue", "Ice azure & deep indigo"),
@@ -99,6 +111,7 @@ data class ChromeCheckResult(
 
 data class CapabilitySnapshot(
     val accessibilityStatus: CapabilityStatus = CapabilityStatus.PERMISSION_REQUIRED,
+    val accessibilityLinkState: AccessibilityLinkState = AccessibilityLinkState.PERMISSION_REQUIRED,
     val accessibilityDetail: String = "Accessibility service disabled",
     val captureStatus: CapabilityStatus = CapabilityStatus.PERMISSION_REQUIRED,
     val captureDetail: String = "MediaProjection consent required per session",

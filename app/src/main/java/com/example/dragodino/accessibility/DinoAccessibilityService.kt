@@ -11,11 +11,13 @@ import android.provider.Settings
 import android.util.Log
 import android.view.accessibility.AccessibilityEvent
 import com.example.dragodino.automation.ChromeLauncher
+import com.example.dragodino.core.AccessibilityLinkState
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import java.lang.ref.WeakReference
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicLong
 
 /**
  * Shared lifecycle-safe bridge exposing the live state of [DinoAccessibilityService].
@@ -23,6 +25,12 @@ import java.util.concurrent.atomic.AtomicBoolean
 object AccessibilityController {
     private val _isConnected = MutableStateFlow(false)
     val isConnected: StateFlow<Boolean> = _isConnected.asStateFlow()
+
+    private val _linkState = MutableStateFlow(AccessibilityLinkState.PERMISSION_REQUIRED)
+    val linkState: StateFlow<AccessibilityLinkState> = _linkState.asStateFlow()
+
+    private val _lastError = MutableStateFlow<String?>(null)
+    val lastError: StateFlow<String?> = _lastError.asStateFlow()
 
     private val _currentForegroundPackage = MutableStateFlow<String?>(null)
     val currentForegroundPackage: StateFlow<String?> = _currentForegroundPackage.asStateFlow()
@@ -32,18 +40,35 @@ object AccessibilityController {
 
     private var serviceRef: WeakReference<DinoAccessibilityService>? = null
     private val gestureInFlight = AtomicBoolean(false)
+    private val gestureStartedAtMs = AtomicLong(0L)
+    private var everConnected = false
+
+    private const val GESTURE_WATCHDOG_MS = 600L
 
     internal fun attach(service: DinoAccessibilityService) {
         serviceRef = WeakReference(service)
+        everConnected = true
         _isConnected.value = true
+        _linkState.value = AccessibilityLinkState.CONNECTED
+        _lastError.value = null
     }
 
-    internal fun detach(service: DinoAccessibilityService) {
-        if (serviceRef?.get() === service) {
-            serviceRef = null
+    internal fun detach(service: DinoAccessibilityService, fromInterrupt: Boolean = false) {
+        if (serviceRef?.get() === service || fromInterrupt) {
+            if (serviceRef?.get() === service) {
+                serviceRef = null
+            }
             _isConnected.value = false
             _chromeInForeground.value = false
-            gestureInFlight.set(false)
+            clearGestureLock()
+            _linkState.value = if (everConnected) {
+                AccessibilityLinkState.DISCONNECTED
+            } else {
+                AccessibilityLinkState.PERMISSION_REQUIRED
+            }
+            if (fromInterrupt) {
+                _lastError.value = "Accessibility service was interrupted by Android."
+            }
         }
     }
 
@@ -52,17 +77,62 @@ object AccessibilityController {
         _chromeInForeground.value = ChromeLauncher.isChromePackage(packageName)
     }
 
+    internal fun clearGestureLock() {
+        gestureInFlight.set(false)
+        gestureStartedAtMs.set(0L)
+    }
+
     /**
-     * Checks both Android Settings toggle AND active service binding.
+     * Evaluates accurate, honest AccessibilityService link state based on API support,
+     * Android Settings toggle, and actual live service binding.
+     */
+    fun evaluateLinkState(context: Context): AccessibilityLinkState {
+        if (!DinoAccessibilityService.isGestureDispatchSupported()) {
+            return AccessibilityLinkState.UNAVAILABLE
+        }
+        if (_isConnected.value && serviceRef?.get() != null) {
+            return AccessibilityLinkState.CONNECTED
+        }
+        if (_lastError.value != null) {
+            return AccessibilityLinkState.ERROR
+        }
+        val enabled = isEnabledInSettings(context)
+        return when {
+            enabled -> AccessibilityLinkState.CONNECTING
+            everConnected -> AccessibilityLinkState.DISCONNECTED
+            else -> AccessibilityLinkState.PERMISSION_REQUIRED
+        }
+    }
+
+    /**
+     * Matches both short (`.Class`) and full (`pkg.Class`) flattened ComponentNames stored
+     * by different Android OEMs in Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES.
      */
     fun isEnabledInSettings(context: Context): Boolean {
         val expected = ComponentName(context, DinoAccessibilityService::class.java)
-            .flattenToString()
-        val enabled = Settings.Secure.getString(
-            context.contentResolver,
-            Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES
-        ) ?: return false
-        return enabled.split(':').any { it.equals(expected, ignoreCase = true) }
+        val enabled = try {
+            Settings.Secure.getString(
+                context.contentResolver,
+                Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES
+            )
+        } catch (_: Exception) {
+            return false
+        } ?: return false
+        return matchesEnabledServicesList(enabled, expected)
+    }
+
+    internal fun matchesEnabledServicesList(
+        enabledSetting: String,
+        expected: ComponentName
+    ): Boolean {
+        if (enabledSetting.isBlank()) return false
+        return enabledSetting.split(':').any { entry ->
+            val trimmed = entry.trim()
+            val parsed = ComponentName.unflattenFromString(trimmed)
+            parsed != null &&
+                parsed.packageName == expected.packageName &&
+                parsed.className == expected.className
+        }
     }
 
     fun openAccessibilitySettings(context: Context): Boolean {
@@ -81,12 +151,13 @@ object AccessibilityController {
      * Dispatches a single tap at absolute screen coordinates ONLY if:
      * 1. Service is actively connected
      * 2. Google Chrome is currently in the foreground
-     * 3. No overlapping gesture is already in flight
+     * 3. No overlapping gesture is already in flight (with stale-callback watchdog recovery)
      */
     fun dispatchSafeTap(
         screenX: Float,
         screenY: Float,
         durationMs: Long = 45L,
+        nowMs: Long = System.currentTimeMillis(),
         onCompleted: (Boolean) -> Unit = {}
     ): Boolean {
         val service = serviceRef?.get() ?: return false
@@ -94,11 +165,26 @@ object AccessibilityController {
             Log.w(TAG, "Blocked tap: Chrome is not in foreground (${_currentForegroundPackage.value})")
             return false
         }
+
+        // Guard against rare OEM ROM bug where GestureResultCallback is never invoked
+        if (gestureInFlight.get()) {
+            val elapsed = nowMs - gestureStartedAtMs.get()
+            if (elapsed > GESTURE_WATCHDOG_MS) {
+                Log.w(TAG, "Clearing stale gesture lock after ${elapsed}ms")
+                clearGestureLock()
+            } else {
+                return false
+            }
+        }
+
         if (!gestureInFlight.compareAndSet(false, true)) {
             return false
         }
+        gestureStartedAtMs.set(nowMs)
 
-        val path = Path().apply { moveTo(screenX, screenY) }
+        val safeX = screenX.coerceAtLeast(1f)
+        val safeY = screenY.coerceAtLeast(1f)
+        val path = Path().apply { moveTo(safeX, safeY) }
         val stroke = GestureDescription.StrokeDescription(path, 0L, durationMs.coerceIn(25L, 120L))
         val gesture = GestureDescription.Builder().addStroke(stroke).build()
 
@@ -107,12 +193,12 @@ object AccessibilityController {
                 gesture,
                 object : AccessibilityService.GestureResultCallback() {
                     override fun onCompleted(gestureDescription: GestureDescription?) {
-                        gestureInFlight.set(false)
+                        clearGestureLock()
                         onCompleted(true)
                     }
 
                     override fun onCancelled(gestureDescription: GestureDescription?) {
-                        gestureInFlight.set(false)
+                        clearGestureLock()
                         onCompleted(false)
                     }
                 },
@@ -120,14 +206,26 @@ object AccessibilityController {
             )
         } catch (ex: Exception) {
             Log.e(TAG, "dispatchGesture failed: ${ex.message}")
-            gestureInFlight.set(false)
+            _lastError.value = "Gesture dispatch error: ${ex.message ?: "unknown"}"
+            clearGestureLock()
             false
         }
 
         if (!dispatched) {
-            gestureInFlight.set(false)
+            clearGestureLock()
         }
         return dispatched
+    }
+
+    internal fun resetForTesting() {
+        serviceRef = null
+        everConnected = false
+        _isConnected.value = false
+        _linkState.value = AccessibilityLinkState.PERMISSION_REQUIRED
+        _lastError.value = null
+        _currentForegroundPackage.value = null
+        _chromeInForeground.value = false
+        clearGestureLock()
     }
 
     private const val TAG = "DragoAccessibility"
@@ -147,6 +245,11 @@ class DinoAccessibilityService : AccessibilityService() {
         AccessibilityController.attach(this)
     }
 
+    override fun onRebind(intent: Intent?) {
+        super.onRebind(intent)
+        AccessibilityController.attach(this)
+    }
+
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         if (event == null) return
         if (event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
@@ -158,13 +261,13 @@ class DinoAccessibilityService : AccessibilityService() {
     }
 
     override fun onInterrupt() {
-        // Safe interruption: clear in-flight assumptions
         AccessibilityController.onForegroundPackageChanged(null)
+        AccessibilityController.clearGestureLock()
     }
 
     override fun onUnbind(intent: Intent?): Boolean {
         AccessibilityController.detach(this)
-        return super.onUnbind(intent)
+        return true // allow onRebind if Android re-attaches without recreating
     }
 
     override fun onDestroy() {

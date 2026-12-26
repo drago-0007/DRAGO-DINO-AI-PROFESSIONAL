@@ -13,9 +13,9 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
-import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Home
@@ -221,7 +221,8 @@ private fun DragoBottomBar(
     val accent = MaterialTheme.colorScheme.primary
     NavigationBar(
         containerColor = DragoSurface.copy(alpha = 0.96f),
-        tonalElevation = 0.dp
+        tonalElevation = 0.dp,
+        windowInsets = WindowInsets.navigationBars
     ) {
         AppTab.entries.forEach { tab ->
             val selected = selectedTab == tab
@@ -261,9 +262,7 @@ private fun DragoNavigationRail(
     val accent = MaterialTheme.colorScheme.primary
     NavigationRail(
         containerColor = DragoSurface.copy(alpha = 0.96f),
-        modifier = Modifier
-            .fillMaxHeight()
-            .windowInsetsPadding(WindowInsets.safeDrawing)
+        modifier = Modifier.fillMaxHeight()
     ) {
         Spacer(modifier = Modifier.weight(1f))
         AppTab.entries.forEach { tab ->

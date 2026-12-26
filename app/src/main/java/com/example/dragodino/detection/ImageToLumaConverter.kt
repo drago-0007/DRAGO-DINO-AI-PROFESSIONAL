@@ -20,7 +20,9 @@ class ImageToLumaConverter(private var targetWidth: Int = 320) {
         val rowStride = plane.rowStride
         val srcWidth = image.width
         val srcHeight = image.height
-        if (srcWidth <= 0 || srcHeight <= 0 || pixelStride < 3) return null
+        if (srcWidth <= 0 || srcHeight <= 0 || pixelStride < 3 || rowStride < srcWidth * pixelStride) {
+            return null
+        }
 
         val outWidth = targetWidth.coerceAtMost(srcWidth)
         val outHeight = ((srcHeight.toLong() * outWidth) / srcWidth).toInt().coerceAtLeast(1)
@@ -33,11 +35,12 @@ class ImageToLumaConverter(private var targetWidth: Int = 320) {
         var outIdx = 0
         for (oy in 0 until outHeight) {
             val sy = (oy * srcHeight) / outHeight
-            val rowOffset = sy * rowStride
+            val rowOffset = sy.toLong() * rowStride.toLong()
             for (ox in 0 until outWidth) {
                 val sx = (ox * srcWidth) / outWidth
-                val offset = rowOffset + sx * pixelStride
-                if (offset + 2 < limit) {
+                val offsetLong = rowOffset + sx.toLong() * pixelStride.toLong()
+                if (offsetLong >= 0L && offsetLong + 2L < limit.toLong()) {
+                    val offset = offsetLong.toInt()
                     val r = buffer.get(offset).toInt() and 0xFF
                     val g = buffer.get(offset + 1).toInt() and 0xFF
                     val b = buffer.get(offset + 2).toInt() and 0xFF

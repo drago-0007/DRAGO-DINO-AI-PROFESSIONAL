@@ -161,7 +161,8 @@ fun SectionHeader(
 @Composable
 fun StatusPill(
     status: CapabilityStatus,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    labelOverride: String? = null
 ) {
     val (fg, bg) = when (status) {
         CapabilityStatus.READY, CapabilityStatus.RUNNING -> NeonGreen to NeonGreenContainer
@@ -186,7 +187,7 @@ fun StatusPill(
                 .background(fg, CircleShape)
         )
         Text(
-            text = status.label,
+            text = labelOverride ?: status.label,
             style = MaterialTheme.typography.labelSmall,
             color = fg,
             maxLines = 1,

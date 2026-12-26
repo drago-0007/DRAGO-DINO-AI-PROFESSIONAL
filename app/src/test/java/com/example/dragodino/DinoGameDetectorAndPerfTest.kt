@@ -21,7 +21,8 @@ class DinoGameDetectorAndPerfTest {
         height: Int = 220,
         groundY: Int = 150,
         dinoLeftX: Int = 42,
-        cactusLeftX: Int? = 140
+        cactusLeftX: Int? = 140,
+        timestampMs: Long = 1000L
     ): LumaFrame {
         val pixels = ByteArray(width * height) { bg.toByte() }
         fun fillRect(x0: Int, y0: Int, x1: Int, y1: Int, v: Int) {
@@ -47,7 +48,7 @@ class DinoGameDetectorAndPerfTest {
             fillRect(cactusLeftX + 8, groundY - 20, cactusLeftX + 10, groundY - 13, fg) // right arm
             fillRect(cactusLeftX + 6, groundY - 15, cactusLeftX + 8, groundY - 13, fg)
         }
-        return LumaFrame(width, height, pixels, timestampMs = 1000L)
+        return LumaFrame(width, height, pixels, timestampMs = timestampMs)
     }
 
     @Test
@@ -103,4 +104,86 @@ class DinoGameDetectorAndPerfTest {
         assertEquals(10f, snap.captureToDetectionLatencyMs ?: 0f, 0.1f)
         assertEquals(1L, snap.droppedFrames)
     }
+
+    @Test
+    fun `detects Eco mode 240x165 frame with proportionally scaled horizon probe`() {
+        val detector = DinoGameDetector()
+        val frame = buildSyntheticDinoFrame(
+            bg = 247,
+            fg = 83,
+            width = 240,
+            height = 165,
+            groundY = 120,
+            dinoLeftX = 30,
+            cactusLeftX = 112
+        )
+        val result = detector.analyze(frame)
+        assertTrue(result.gameDetected)
+        assertEquals(FrameThemeMode.DAY, result.calibration.themeMode)
+        assertNotNull(result.nearestObstacle)
+    }
+
+    @Test
+    fun `clears carried approach velocity after Game Over detection`() {
+        val width = 320
+        val height = 220
+        val groundY = 150
+        val bg = 247
+        val fg = 83
+        val detector = DinoGameDetector()
+
+        // Frame 1 & 2: moving cactus establishes non-null approach speed
+        val f1 = buildSyntheticDinoFrame(bg, fg, width, height, groundY, cactusLeftX = 200, timestampMs = 1000L)
+        val f2 = buildSyntheticDinoFrame(bg, fg, width, height, groundY, cactusLeftX = 165, timestampMs = 1100L)
+        detector.analyze(f1)
+        val r2 = detector.analyze(f2)
+        assertNotNull("Expected measured approach speed before Game Over", r2.approachSpeedNormPerSec)
+
+        // Build static Game Over frame with center banner + restart icon patterns
+        fun buildGameOverFrame(ts: Long): LumaFrame {
+            val base = buildSyntheticDinoFrame(bg, fg, width, height, groundY, cactusLeftX = null)
+            val px = base.pixels.copyOf()
+            // Paint sparse "GAME OVER" horizontal dashes inside text band (25%..75% W, 25%..52% playfieldH)
+            val playfieldTopY = (groundY - (width * 0.36f).toInt().coerceIn(60, height / 2))
+                .coerceAtLeast((height * 0.08f).toInt())
+            val playfieldH = groundY - playfieldTopY
+            val textTop = (playfieldTopY + playfieldH * 0.30f).toInt()
+            val textBottom = (playfieldTopY + playfieldH * 0.45f).toInt()
+            for (y in textTop..textBottom step 2) {
+                for (x in (width * 0.30f).toInt()..(width * 0.70f).toInt() step 2) {
+                    px[y * width + x] = fg.toByte()
+                }
+            }
+            // Paint restart button square outline inside icon band (43%..57% W, 53%..80% playfieldH)
+            val iconLeft = (width * 0.46f).toInt()
+            val iconRight = (width * 0.54f).toInt()
+            val iconTop = (playfieldTopY + playfieldH * 0.58f).toInt()
+            val iconBottom = (playfieldTopY + playfieldH * 0.74f).toInt()
+            for (y in iconTop..iconBottom) {
+                for (x in iconLeft..iconRight) {
+                    if (y < iconTop + 4 || y > iconBottom - 4 || x < iconLeft + 4 || x > iconRight - 4) {
+                        px[y * width + x] = fg.toByte()
+                    }
+                }
+            }
+            return LumaFrame(width, height, px, ts)
+        }
+
+        // Feed 4 identical static frames so staticFrameStreak >= 3 triggers Game Over
+        var lastGameOver = false
+        for (i in 0 until 4) {
+            val res = detector.analyze(buildGameOverFrame(1200L + i * 100L))
+            lastGameOver = res.isGameOver
+        }
+        assertTrue("Expected Game Over to be detected on static banner frame", lastGameOver)
+
+        // Next clean frame with a single cactus must NOT inherit end-game speed
+        val afterRestart = buildSyntheticDinoFrame(bg, fg, width, height, groundY, cactusLeftX = 210, timestampMs = 1600L)
+        val afterRes = detector.analyze(afterRestart)
+        assertNull(
+            "Expected carried approach speed to be cleared after Game Over",
+            afterRes.approachSpeedNormPerSec
+        )
+    }
 }
+

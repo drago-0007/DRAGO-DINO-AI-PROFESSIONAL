@@ -19,8 +19,7 @@ abstract class DragoDatabase : RoomDatabase() {
                     context.applicationContext,
                     DragoDatabase::class.java,
                     "drago_dino_history.db"
-                ).fallbackToDestructiveMigration(dropAllTables = true)
-                    .build()
+                ).build()
                     .also { instance = it }
             }
         }

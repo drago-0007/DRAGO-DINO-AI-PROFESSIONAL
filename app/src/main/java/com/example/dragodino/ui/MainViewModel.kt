@@ -14,6 +14,7 @@ import com.example.dragodino.accessibility.AccessibilityController
 import com.example.dragodino.accessibility.DinoAccessibilityService
 import com.example.dragodino.automation.ChromeLauncher
 import com.example.dragodino.capture.DinoCaptureService
+import com.example.dragodino.core.AccessibilityLinkState
 import com.example.dragodino.core.AppSettings
 import com.example.dragodino.core.AppThemePreset
 import com.example.dragodino.core.CapabilitySnapshot
@@ -96,6 +97,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             accessibilityConnected.collect { refreshCapabilities() }
         }
         viewModelScope.launch {
+            AccessibilityController.linkState.collect { refreshCapabilities() }
+        }
+        viewModelScope.launch {
             isCaptureRunning.collect { refreshCapabilities() }
         }
         refreshCapabilities()
@@ -110,15 +114,21 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun refreshCapabilities() {
         val ctx = getApplication<Application>()
-        val enabledInSettings = AccessibilityController.isEnabledInSettings(ctx)
-        val connected = AccessibilityController.isConnected.value
-        val gestureSupported = DinoAccessibilityService.isGestureDispatchSupported()
+        val linkState = AccessibilityController.evaluateLinkState(ctx)
 
-        val (accStatus, accDetail) = when {
-            !gestureSupported -> CapabilityStatus.UNSUPPORTED to "Android 7.0+ (API 24+) required"
-            connected -> CapabilityStatus.READY to "Bound and ready for chrome://dino taps"
-            enabledInSettings -> CapabilityStatus.CHECKING to "Enabled in Settings — waiting for system binding"
-            else -> CapabilityStatus.PERMISSION_REQUIRED to "Enable Drago Dino AI in Accessibility Settings"
+        val (accStatus, accDetail) = when (linkState) {
+            AccessibilityLinkState.UNAVAILABLE ->
+                CapabilityStatus.UNAVAILABLE to "Android 7.0+ (API 24+) required"
+            AccessibilityLinkState.CONNECTED ->
+                CapabilityStatus.READY to "Connected and ready for chrome://dino taps"
+            AccessibilityLinkState.CONNECTING ->
+                CapabilityStatus.CHECKING to "Enabled in Settings — waiting for system binding"
+            AccessibilityLinkState.DISCONNECTED ->
+                CapabilityStatus.PERMISSION_REQUIRED to "Service disconnected — re-enable in Accessibility Settings"
+            AccessibilityLinkState.ERROR ->
+                CapabilityStatus.ERROR to (AccessibilityController.lastError.value ?: "Accessibility error")
+            AccessibilityLinkState.PERMISSION_REQUIRED ->
+                CapabilityStatus.PERMISSION_REQUIRED to "Enable Drago Dino AI in Accessibility Settings"
         }
 
         val notifGranted = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
@@ -156,6 +166,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
         _capabilities.value = CapabilitySnapshot(
             accessibilityStatus = accStatus,
+            accessibilityLinkState = linkState,
             accessibilityDetail = accDetail,
             captureStatus = capStatus,
             captureDetail = capDetail,
@@ -173,6 +184,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
      * Halts honestly at the exact failing step if any requirement is missing.
      */
     fun onStartDinoPressed() {
+        if (bridge.isCaptureServiceRunning.value) {
+            _events.tryEmit(UiEvent.ShowMessage("Session already running. Use Pause or Stop first."))
+            return
+        }
         val ctx = getApplication<Application>()
         val cfg = settings.value
         refreshCapabilities()

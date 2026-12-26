@@ -54,6 +54,9 @@ import kotlinx.coroutines.launch
 class DinoCaptureService : Service() {
 
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    // Independent persistence scope prevents onDestroy() from cancelling an in-flight Room insert.
+    private val persistScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val captureLock = Any()
 
     private var captureThread: HandlerThread? = null
     private var captureHandler: Handler? = null
@@ -66,9 +69,11 @@ class DinoCaptureService : Service() {
     private val decisionEngine = JumpDecisionEngine()
     private val performanceMonitor = PerformanceMonitor()
 
-    private var screenWidthPx = 1080
-    private var screenHeightPx = 2400
-    private var screenDensityDpi = 420
+    @Volatile private var screenWidthPx = 1080
+    @Volatile private var screenHeightPx = 2400
+    @Volatile private var screenDensityDpi = 420
+    private var captureWidthPx = 0
+    private var captureHeightPx = 0
 
     private var sessionStartedAtMs = 0L
     private var lastProcessedMs = 0L
@@ -78,7 +83,7 @@ class DinoCaptureService : Service() {
     private var sessionSaved = false
     private var lastNotifUpdateMs = 0L
     private var hasCalibratedOnce = false
-    private var isStopping = false
+    @Volatile private var isStopping = false
     private var completionStatus = "Stopped by user"
     private var errorSummary: String? = null
 
@@ -101,6 +106,24 @@ class DinoCaptureService : Service() {
         super.onCreate()
         createNotificationChannel()
         registerThermalListenerIfSupported()
+        // Immediately auto-pause when Chrome leaves foreground even if no new frame arrives.
+        serviceScope.launch {
+            AccessibilityController.chromeInForeground
+                .collect { inChrome ->
+                    if (!inChrome && bridge.isCaptureServiceRunning.value &&
+                        decisionEngine.stateMachine.currentState == EngineState.PLAYING
+                    ) {
+                        decisionEngine.stateMachine.transitionTo(EngineState.PAUSED)
+                        bridge.setEngineState(EngineState.PAUSED)
+                        bridge.log(
+                            LogSeverity.WARN,
+                            TAG,
+                            "Chrome left foreground — automation paused immediately"
+                        )
+                        updateNotification("Auto-paused — Chrome left foreground")
+                    }
+                }
+        }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -228,21 +251,7 @@ class DinoCaptureService : Service() {
             // Capture at half resolution to cut CPU/RAM usage drastically while keeping crisp silhouettes
             val capW = (screenWidthPx / 2).coerceAtLeast(360)
             val capH = (screenHeightPx / 2).coerceAtLeast(360)
-
-            val reader = ImageReader.newInstance(capW, capH, PixelFormat.RGBA_8888, 2)
-            reader.setOnImageAvailableListener({ ir -> onFrameAvailable(ir) }, handler)
-            imageReader = reader
-
-            virtualDisplay = projection.createVirtualDisplay(
-                "DragoDinoCapture",
-                capW,
-                capH,
-                screenDensityDpi,
-                DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,
-                reader.surface,
-                null,
-                handler
-            )
+            configureVirtualDisplaySurface(projection, capW, capH, handler)
 
             decisionEngine.stateMachine.transitionTo(EngineState.CALIBRATING)
             bridge.setEngineState(EngineState.CALIBRATING)
@@ -275,14 +284,20 @@ class DinoCaptureService : Service() {
                 settings.performanceMode.minFrameIntervalMs
             }
 
+            // Intentional FPS pacing skips frames cleanly without inflating genuine drop count
             if (nowMs - lastProcessedMs < effectiveIntervalMs) {
-                performanceMonitor.recordDroppedFrame()
                 return
             }
             lastProcessedMs = nowMs
 
-            // Refresh display geometry if user rotated device
+            // Detect screen rotation / resize and reconfigure VirtualDisplay + ImageReader to match
+            val prevW = screenWidthPx
+            val prevH = screenHeightPx
             readCurrentDisplayMetrics()
+            if (screenWidthPx != prevW || screenHeightPx != prevH) {
+                handleGeometryChange()
+                return
+            }
 
             converter.setTargetWidth(settings.performanceMode.sampleWidth)
             val lumaFrame = converter.convert(image, timestampMs = nowMs)
@@ -473,15 +488,21 @@ class DinoCaptureService : Service() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             try {
                 val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
-                val listener = PowerManager.OnThermalStatusChangedListener { status ->
-                    val (label, throttle) = when (status) {
+                val mapThermal: (Int) -> Pair<String, Boolean> = { status ->
+                    when (status) {
                         PowerManager.THERMAL_STATUS_NONE -> "Nominal" to false
                         PowerManager.THERMAL_STATUS_LIGHT -> "Light" to false
-                        PowerManager.THERMAL_STATUS_MODERATE -> "Moderate (throttling)" to true
-                        PowerManager.THERMAL_STATUS_SEVERE -> "Severe (throttling)" to true
-                        PowerManager.THERMAL_STATUS_CRITICAL -> "Critical (pausing)" to true
+                        PowerManager.THERMAL_STATUS_MODERATE -> "Moderate" to true
+                        PowerManager.THERMAL_STATUS_SEVERE -> "Severe" to true
+                        PowerManager.THERMAL_STATUS_CRITICAL -> "Critical" to true
                         else -> "Elevated" to true
                     }
+                }
+                val (initialLabel, initialThrottle) = mapThermal(pm.currentThermalStatus)
+                performanceMonitor.updateThermalState(initialLabel, initialThrottle)
+
+                val listener = PowerManager.OnThermalStatusChangedListener { status ->
+                    val (label, throttle) = mapThermal(status)
                     performanceMonitor.updateThermalState(label, throttle)
                     if (status >= PowerManager.THERMAL_STATUS_CRITICAL) {
                         decisionEngine.stateMachine.transitionTo(EngineState.PAUSED)
@@ -569,7 +590,7 @@ class DinoCaptureService : Service() {
         val jumps = jumpCount
         val err = errorSummary
 
-        serviceScope.launch {
+        persistScope.launch {
             try {
                 appContainer.historyRepository.recordSession(
                     startedAtMs = sessionStartedAtMs,
@@ -594,7 +615,75 @@ class DinoCaptureService : Service() {
         }
     }
 
-    private fun cleanupCaptureResources() {
+    private fun configureVirtualDisplaySurface(
+        projection: MediaProjection,
+        capW: Int,
+        capH: Int,
+        handler: Handler
+    ) = synchronized(captureLock) {
+        captureWidthPx = capW
+        captureHeightPx = capH
+        val reader = ImageReader.newInstance(capW, capH, PixelFormat.RGBA_8888, 2)
+        reader.setOnImageAvailableListener({ ir -> onFrameAvailable(ir) }, handler)
+        imageReader = reader
+        virtualDisplay = projection.createVirtualDisplay(
+            "DragoDinoCapture",
+            capW,
+            capH,
+            screenDensityDpi,
+            DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,
+            reader.surface,
+            null,
+            handler
+        )
+    }
+
+    private fun handleGeometryChange() = synchronized(captureLock) {
+        if (isStopping) return@synchronized
+        val proj = mediaProjection ?: return@synchronized
+        val handler = captureHandler ?: return@synchronized
+        val newCapW = (screenWidthPx / 2).coerceAtLeast(360)
+        val newCapH = (screenHeightPx / 2).coerceAtLeast(360)
+        if (newCapW == captureWidthPx && newCapH == captureHeightPx) return@synchronized
+
+        try {
+            val oldReader = imageReader
+            val newReader = ImageReader.newInstance(newCapW, newCapH, PixelFormat.RGBA_8888, 2)
+            newReader.setOnImageAvailableListener({ ir -> onFrameAvailable(ir) }, handler)
+            virtualDisplay?.resize(newCapW, newCapH, screenDensityDpi)
+            virtualDisplay?.surface = newReader.surface
+            imageReader = newReader
+            captureWidthPx = newCapW
+            captureHeightPx = newCapH
+            oldReader?.setOnImageAvailableListener(null, null)
+            oldReader?.close()
+            detector.reset()
+            hasCalibratedOnce = false
+            bridge.log(
+                LogSeverity.INFO,
+                TAG,
+                "Display rotated — recalibrating capture (${newCapW}x${newCapH})"
+            )
+        } catch (ex: Exception) {
+            bridge.log(LogSeverity.WARN, TAG, "VirtualDisplay resize failed: ${ex.message}")
+            try {
+                virtualDisplay?.release()
+                imageReader?.setOnImageAvailableListener(null, null)
+                imageReader?.close()
+                configureVirtualDisplaySurface(proj, newCapW, newCapH, handler)
+                detector.reset()
+                hasCalibratedOnce = false
+            } catch (recreateEx: Exception) {
+                bridge.log(
+                    LogSeverity.ERROR,
+                    TAG,
+                    "VirtualDisplay recreate failed: ${recreateEx.message}"
+                )
+            }
+        }
+    }
+
+    private fun cleanupCaptureResources() = synchronized(captureLock) {
         try {
             virtualDisplay?.release()
         } catch (_: Exception) {
@@ -621,6 +710,8 @@ class DinoCaptureService : Service() {
         }
         captureThread = null
         captureHandler = null
+        captureWidthPx = 0
+        captureHeightPx = 0
     }
 
     override fun onDestroy() {
@@ -648,8 +739,12 @@ class DinoCaptureService : Service() {
     }
 
     private fun updateNotification(content: String) {
-        val nm = getSystemService(NotificationManager::class.java) ?: return
-        nm.notify(NOTIFICATION_ID, buildNotification(content))
+        try {
+            val nm = getSystemService(NotificationManager::class.java) ?: return
+            nm.notify(NOTIFICATION_ID, buildNotification(content))
+        } catch (_: SecurityException) {
+            // POST_NOTIFICATIONS denied — foreground service remains safe without crashing
+        }
     }
 
     private fun buildNotification(content: String): Notification {
@@ -695,7 +790,7 @@ class DinoCaptureService : Service() {
         }
 
         return NotificationCompat.Builder(this, CHANNEL_ID)
-            .setSmallIcon(R.drawable.ic_launcher_foreground)
+            .setSmallIcon(R.drawable.ic_stat_drago)
             .setContentTitle(getString(R.string.brand_title))
             .setContentText(content)
             .setOngoing(true)

@@ -146,6 +146,12 @@ class DinoGameDetector(
         val (gameOverDetected, restartDetected, restartX, restartY) =
             detectGameOverAndRestart(frame, isForeground, playfieldTopY, groundY, staticFrameStreak)
 
+        // Reset carried velocity on Game Over so the next run doesn't inherit end-game speed
+        if (gameOverDetected) {
+            lastObstacleDistNorm = null
+            smoothedSpeedNormPerSec = null
+        }
+
         val isWaitingToStart = !gameOverDetected && staticFrameStreak >= 4 && obstacle == null
 
         // Step 7: Score OCR throttled to ~5 Hz to conserve CPU
@@ -282,8 +288,9 @@ class DinoGameDetector(
             }
             val density = fg.toFloat() / span.toFloat()
             if (density >= minDensity) {
-                // Ensure the line sits inside an open sky/playfield (row well above should be mostly blank)
-                val aboveY = (y - 16).coerceAtLeast(searchTop)
+                // Scale sky-clearance probe proportionally to frame height across 240/320/400px modes
+                val probeOffset = (frame.height * 0.06f).toInt().coerceAtLeast(8)
+                val aboveY = (y - probeOffset).coerceAtLeast(searchTop)
                 var fgAbove = 0
                 var x = xStart
                 while (x < xEnd) {
@@ -311,44 +318,74 @@ class DinoGameDetector(
         val bandTop = (groundY - ((groundY - playfieldTopY) * 0.85f).toInt()).coerceAtLeast(playfieldTopY)
         val bandBottom = (groundY - 2).coerceAtLeast(bandTop + 4)
 
-        var minX = searchRight
-        var maxX = searchLeft
-        var minY = bandBottom
-        var maxY = bandTop
-        var fgPixels = 0
-
-        for (y in bandTop..bandBottom) {
-            for (x in searchLeft..searchRight) {
-                if (isForeground(frame.lumaAt(x, y))) {
-                    fgPixels++
-                    if (x < minX) minX = x
-                    if (x > maxX) maxX = x
-                    if (y < minY) minY = y
-                    if (y > maxY) maxY = y
-                }
+        val colWidth = searchRight - searchLeft + 1
+        if (colWidth < 5) return null
+        val colCounts = IntArray(colWidth)
+        for (x in searchLeft..searchRight) {
+            var count = 0
+            for (y in bandTop..bandBottom) {
+                if (isForeground(frame.lumaAt(x, y))) count++
             }
+            colCounts[x - searchLeft] = count
         }
 
-        if (fgPixels < 12) return null
-        val dw = maxX - minX + 1
-        val dh = maxY - minY + 1
-        if (dw < 5 || dh < 8) return null
+        // Extract individual horizontal clusters so GAME OVER text or nearby cacti
+        // do not merge with the Dinosaur sprite bounding box.
+        var i = 0
+        while (i < colWidth) {
+            if (colCounts[i] < 1) {
+                i++
+                continue
+            }
+            val clusterStart = i
+            var gap = 0
+            var fgPixels = 0
+            while (i < colWidth && gap <= 2) {
+                if (colCounts[i] >= 1) {
+                    fgPixels += colCounts[i]
+                    gap = 0
+                } else {
+                    gap++
+                }
+                i++
+            }
+            val clusterEnd = (i - gap - 1).coerceAtLeast(clusterStart)
+            if (fgPixels < 12) continue
 
-        // Sanity check for Dino sprite proportions
-        val aspect = dw.toFloat() / dh.toFloat()
-        if (aspect < 0.35f || aspect > 2.2f) return null
+            val minX = searchLeft + clusterStart
+            val maxX = searchLeft + clusterEnd
+            var minY = bandBottom
+            var maxY = bandTop
+            for (y in bandTop..bandBottom) {
+                for (x in minX..maxX) {
+                    if (isForeground(frame.lumaAt(x, y))) {
+                        if (y < minY) minY = y
+                        if (y > maxY) maxY = y
+                    }
+                }
+            }
 
-        val fillRatio = fgPixels.toFloat() / (dw * dh).toFloat()
-        if (fillRatio < 0.14f || fillRatio > 0.88f) return null
+            val dw = maxX - minX + 1
+            val dh = maxY - minY + 1
+            if (dw < 5 || dh < 8) continue
 
-        val bounds = NormalizedRect(
-            left = minX.toFloat() / frame.width,
-            top = minY.toFloat() / frame.height,
-            right = (maxX + 1).toFloat() / frame.width,
-            bottom = (maxY + 1).toFloat() / frame.height
-        )
-        val confidence = (0.55f + (fillRatio.coerceIn(0.14f, 0.65f) * 0.65f)).coerceIn(0f, 0.99f)
-        return Triple(bounds, maxX + 1, confidence)
+            // Sanity check for Dino sprite proportions
+            val aspect = dw.toFloat() / dh.toFloat()
+            if (aspect < 0.35f || aspect > 2.2f) continue
+
+            val fillRatio = fgPixels.toFloat() / (dw * dh).toFloat()
+            if (fillRatio < 0.14f || fillRatio > 0.88f) continue
+
+            val bounds = NormalizedRect(
+                left = minX.toFloat() / frame.width,
+                top = minY.toFloat() / frame.height,
+                right = (maxX + 1).toFloat() / frame.width,
+                bottom = (maxY + 1).toFloat() / frame.height
+            )
+            val confidence = (0.55f + (fillRatio.coerceIn(0.14f, 0.65f) * 0.65f)).coerceIn(0f, 0.99f)
+            return Triple(bounds, maxX + 1, confidence)
+        }
+        return null
     }
 
     private fun findNearestObstacle(
