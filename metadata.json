@@ -1,0 +1,6 @@
+{
+  "name": "Drago Dino AI",
+  "description": "Local-only Android automation tool for the original Google Chrome Dinosaur Game (chrome://dino) with MediaProjection, AccessibilityService, on-device detection, and Room session history.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

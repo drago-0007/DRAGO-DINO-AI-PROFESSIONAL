@@ -1,0 +1,50 @@
+<resources>
+    <string name="app_name">Drago Dino AI</string>
+    <string name="brand_title">DRAGO DINO AI</string>
+    <string name="brand_subtitle">CHROME DINO AUTOMATION</string>
+
+    <string name="nav_home">HOME</string>
+    <string name="nav_history">HISTORY</string>
+    <string name="nav_settings">SETTINGS</string>
+
+    <string name="accessibility_service_label">Drago Dino AI Tap Controller</string>
+    <string name="accessibility_service_description">Used strictly while you start automation to detect when Google Chrome is in the foreground and dispatch tap gestures inside chrome://dino only. Never reads passwords, text fields, or other apps.</string>
+
+    <string name="notif_channel_name">Dino Automation Session</string>
+    <string name="notif_channel_desc">Shows live screen capture and automation status with an emergency stop action.</string>
+    <string name="notif_stop_action">STOP</string>
+    <string name="notif_pause_action">PAUSE</string>
+    <string name="notif_resume_action">RESUME</string>
+
+    <string name="action_start_dino">START DINO</string>
+    <string name="action_pause">PAUSE</string>
+    <string name="action_resume">RESUME</string>
+    <string name="action_emergency_stop">EMERGENCY STOP</string>
+    <string name="action_open_chrome">OPEN CHROME</string>
+    <string name="action_copy_url">COPY chrome://dino</string>
+    <string name="action_grant_accessibility">ENABLE ACCESSIBILITY</string>
+    <string name="action_grant_notifications">ALLOW NOTIFICATIONS</string>
+    <string name="action_clear_history">CLEAR HISTORY</string>
+    <string name="action_cancel">CANCEL</string>
+    <string name="action_confirm">CONFIRM</string>
+    <string name="action_dismiss">DISMISS</string>
+    <string name="action_refresh">RECHECK</string>
+
+    <string name="status_ready">READY</string>
+    <string name="status_permission_required">PERMISSION REQUIRED</string>
+    <string name="status_checking">CHECKING</string>
+    <string name="status_unavailable">UNAVAILABLE</string>
+    <string name="status_unsupported">UNSUPPORTED</string>
+    <string name="status_running">RUNNING</string>
+    <string name="status_paused">PAUSED</string>
+    <string name="status_error">ERROR</string>
+
+    <string name="score_unavailable">Score unavailable</string>
+    <string name="metric_unavailable">Unavailable</string>
+    <string name="chrome_url_copied">Copied chrome://dino to clipboard</string>
+
+    <string name="cd_banner_art">Cybernetic wireframe horizon banner</string>
+    <string name="cd_brand_icon">Drago Dino AI cybernetic emblem</string>
+    <string name="cd_delete_session">Delete session record</string>
+    <string name="cd_refresh_status">Recheck system readiness</string>
+</resources>
