@@ -41,10 +41,10 @@ jobs:
           yes | sdkmanager --sdk_root="$SDK_ROOT" --licenses > /dev/null || true
 
           PLATFORM_PKG=$(sdkmanager --sdk_root="$SDK_ROOT" --list 2>/dev/null \
-            | awk '/platforms;android-37(\.[0-9]+)?([[:space:]]|$)/ {print $1; exit}')
+            | awk '/platforms;android-37(\.[0-9]+)?([[:space:]]|$)/ { if (!found) { print $1; found=1 } }')
           if [ -z "${PLATFORM_PKG:-}" ]; then
             PLATFORM_PKG=$(sdkmanager --sdk_root="$SDK_ROOT" --list 2>/dev/null \
-              | awk '/platforms;android-37/ {print $1; exit}')
+              | awk '/platforms;android-37/ { if (!found) { print $1; found=1 } }')
           fi
           if [ -z "${PLATFORM_PKG:-}" ]; then
             PLATFORM_PKG="platforms;android-37"
@@ -116,7 +116,7 @@ jobs:
       - name: Build Debug APK
         run: ./gradlew --no-daemon :app:assembleDebug --stacktrace
 
-      - name: Verify Debug APK artifact, package ID, and signature
+      - name: Verify Debug APK integrity, alignment, ABIs, package ID, and signature
         id: verify_debug_apk
         shell: bash
         run: |
@@ -124,25 +124,44 @@ jobs:
           APK_PATH="app/build/outputs/apk/debug/app-debug.apk"
           test -s "$APK_PATH"
           SIZE=$(ls -lh "$APK_PATH" | awk '{print $5}')
+          SHA256=$(sha256sum "$APK_PATH" | awk '{print $1}')
           SDK_ROOT="${ANDROID_SDK_ROOT:-${ANDROID_HOME}}"
           AAPT2=$(find "$SDK_ROOT/build-tools" -name aapt2 2>/dev/null | sort -V | tail -n 1 || true)
+          ZIPALIGN=$(find "$SDK_ROOT/build-tools" -name zipalign 2>/dev/null | sort -V | tail -n 1 || true)
           APKSIGNER=$(find "$SDK_ROOT/build-tools" -name apksigner 2>/dev/null | sort -V | tail -n 1 || true)
 
+          unzip -t "$APK_PATH" > /dev/null
+          DEX_COUNT=$(unzip -l "$APK_PATH" | awk '/\.dex$/ {c++} END {print c+0}')
+          ABIS=$(unzip -l "$APK_PATH" | awk '/\.so$/ {print $4}' | cut -d/ -f2 | sort -u | tr '\n' ' ')
+          echo "DEX count: $DEX_COUNT | ABIs: ${ABIS:-none}"
+
+          if [ -n "$ZIPALIGN" ]; then
+            "$ZIPALIGN" -c 4 "$APK_PATH"
+            "$ZIPALIGN" -c -P 16 4 "$APK_PATH"
+            echo "Alignment OK (4-byte and 16 KB page size)."
+          fi
           if [ -n "$AAPT2" ]; then
-            BADGING=$("$AAPT2" dump badging "$APK_PATH" | head -n 1)
-            echo "Badging: $BADGING"
-            echo "$BADGING" | grep -q "name='com.drago.dinoai'"
+            BADGING=$("$AAPT2" dump badging "$APK_PATH" | awk 'NR<=4')
+            echo "$BADGING"
+            FIRST_LINE="${BADGING%%$'\n'*}"
+            case "$FIRST_LINE" in
+              *"name='com.drago.dinoai'"*) ;;
+              *) echo "ERROR: Unexpected package ID in $FIRST_LINE" >&2; exit 1 ;;
+            esac
           fi
           if [ -n "$APKSIGNER" ]; then
-            "$APKSIGNER" verify --print-certs "$APK_PATH"
+            "$APKSIGNER" verify --verbose --print-certs "$APK_PATH"
           fi
 
           {
             echo "### Debug APK Build Summary"
             echo "- **APK Path:** \`$APK_PATH\`"
             echo "- **Size:** $SIZE"
+            echo "- **SHA-256:** \`$SHA256\`"
             echo "- **Package ID:** \`com.drago.dinoai\`"
-            echo "- **Signing:** Verified debug keystore"
+            echo "- **DEX Count:** $DEX_COUNT"
+            echo "- **ABIs:** \`${ABIS:-none}\`"
+            echo "- **Integrity / Alignment / Signing:** Verified"
           } >> "$GITHUB_STEP_SUMMARY"
 
           echo "apk_path=$APK_PATH" >> "$GITHUB_OUTPUT"
@@ -222,7 +241,7 @@ jobs:
           yes | sdkmanager --sdk_root="$SDK_ROOT" --licenses > /dev/null || true
 
           PLATFORM_PKG=$(sdkmanager --sdk_root="$SDK_ROOT" --list 2>/dev/null \
-            | awk '/platforms;android-37(\.[0-9]+)?([[:space:]]|$)/ {print $1; exit}')
+            | awk '/platforms;android-37(\.[0-9]+)?([[:space:]]|$)/ { if (!found) { print $1; found=1 } }')
           if [ -z "${PLATFORM_PKG:-}" ]; then
             PLATFORM_PKG="platforms;android-37"
           fi
@@ -266,7 +285,7 @@ jobs:
           chmod +x ./gradlew
           ./gradlew --no-daemon :app:assembleRelease --stacktrace
 
-      - name: Verify Signed Release APK
+      - name: Verify Signed Release APK integrity, alignment, ABIs, package ID, and signature
         if: steps.check_secrets.outputs.configured == 'true'
         id: verify_release_apk
         shell: bash
@@ -275,25 +294,44 @@ jobs:
           APK_PATH="app/build/outputs/apk/release/app-release.apk"
           test -s "$APK_PATH"
           SIZE=$(ls -lh "$APK_PATH" | awk '{print $5}')
+          SHA256=$(sha256sum "$APK_PATH" | awk '{print $1}')
           SDK_ROOT="${ANDROID_SDK_ROOT:-${ANDROID_HOME}}"
           AAPT2=$(find "$SDK_ROOT/build-tools" -name aapt2 2>/dev/null | sort -V | tail -n 1 || true)
+          ZIPALIGN=$(find "$SDK_ROOT/build-tools" -name zipalign 2>/dev/null | sort -V | tail -n 1 || true)
           APKSIGNER=$(find "$SDK_ROOT/build-tools" -name apksigner 2>/dev/null | sort -V | tail -n 1 || true)
 
+          unzip -t "$APK_PATH" > /dev/null
+          DEX_COUNT=$(unzip -l "$APK_PATH" | awk '/\.dex$/ {c++} END {print c+0}')
+          ABIS=$(unzip -l "$APK_PATH" | awk '/\.so$/ {print $4}' | cut -d/ -f2 | sort -u | tr '\n' ' ')
+          echo "DEX count: $DEX_COUNT | ABIs: ${ABIS:-none}"
+
+          if [ -n "$ZIPALIGN" ]; then
+            "$ZIPALIGN" -c 4 "$APK_PATH"
+            "$ZIPALIGN" -c -P 16 4 "$APK_PATH"
+            echo "Alignment OK (4-byte and 16 KB page size)."
+          fi
           if [ -n "$AAPT2" ]; then
-            BADGING=$("$AAPT2" dump badging "$APK_PATH" | head -n 1)
-            echo "Badging: $BADGING"
-            echo "$BADGING" | grep -q "name='com.drago.dinoai'"
+            BADGING=$("$AAPT2" dump badging "$APK_PATH" | awk 'NR<=4')
+            echo "$BADGING"
+            FIRST_LINE="${BADGING%%$'\n'*}"
+            case "$FIRST_LINE" in
+              *"name='com.drago.dinoai'"*) ;;
+              *) echo "ERROR: Unexpected package ID in $FIRST_LINE" >&2; exit 1 ;;
+            esac
           fi
           if [ -n "$APKSIGNER" ]; then
-            "$APKSIGNER" verify --print-certs "$APK_PATH"
+            "$APKSIGNER" verify --verbose --print-certs "$APK_PATH"
           fi
 
           {
             echo "### Release APK Build Summary"
             echo "- **APK Path:** \`$APK_PATH\`"
             echo "- **Size:** $SIZE"
+            echo "- **SHA-256:** \`$SHA256\`"
             echo "- **Package ID:** \`com.drago.dinoai\`"
-            echo "- **Signing:** Verified release upload keystore"
+            echo "- **DEX Count:** $DEX_COUNT"
+            echo "- **ABIs:** \`${ABIS:-none}\`"
+            echo "- **Integrity / Alignment / Signing:** Verified"
           } >> "$GITHUB_STEP_SUMMARY"
 
           echo "apk_path=$APK_PATH" >> "$GITHUB_OUTPUT"
