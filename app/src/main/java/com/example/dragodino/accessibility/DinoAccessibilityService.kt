@@ -6,7 +6,6 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.graphics.Path
-import android.os.Build
 import android.provider.Settings
 import android.util.Log
 import android.view.accessibility.AccessibilityEvent
@@ -293,6 +292,7 @@ class DinoAccessibilityService : AccessibilityService() {
     }
 
     companion object {
-        fun isGestureDispatchSupported(): Boolean = Build.VERSION.SDK_INT >= Build.VERSION_CODES.N
+        // minSdk is 24 (Android 7.0), where dispatchGesture() is always available.
+        fun isGestureDispatchSupported(): Boolean = true
     }
 }

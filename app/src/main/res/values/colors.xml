@@ -1,6 +1,4 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <color name="drago_bg">#FF070A0F</color>
-    <color name="drago_surface">#FF0D131D</color>
-    <color name="drago_cyan">#FF00F0FF</color>
 </resources>

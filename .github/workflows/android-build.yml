@@ -1,4 +1,4 @@
-name: Build DRAGO DINO AI Debug APK
+name: Build DRAGO DINO AI APKs
 
 on:
   push:
@@ -7,9 +7,12 @@ on:
     branches: [ main, master ]
   workflow_dispatch:
 
+permissions:
+  contents: read
+
 jobs:
   build-debug-apk:
-    name: Test & Build Debug APK
+    name: Test, Lint & Build Debug APK
     runs-on: ubuntu-latest
 
     steps:
@@ -37,7 +40,6 @@ jobs:
           echo "Using Android SDK at: $SDK_ROOT"
           yes | sdkmanager --sdk_root="$SDK_ROOT" --licenses > /dev/null || true
 
-          # Find and install platform 37 (handles stable or minor revision package IDs safely)
           PLATFORM_PKG=$(sdkmanager --sdk_root="$SDK_ROOT" --list 2>/dev/null \
             | awk '/platforms;android-37(\.[0-9]+)?([[:space:]]|$)/ {print $1; exit}')
           if [ -z "${PLATFORM_PKG:-}" ]; then
@@ -48,7 +50,6 @@ jobs:
             PLATFORM_PKG="platforms;android-37"
           fi
 
-          # Find latest build-tools 37.x or fallback to 36.x / 35.x available in repo
           BT_PKG=$(sdkmanager --sdk_root="$SDK_ROOT" --list 2>/dev/null \
             | awk '/build-tools;37\./ {print $1}' | sort -V | tail -n 1 || true)
           if [ -z "${BT_PKG:-}" ]; then
@@ -96,7 +97,7 @@ jobs:
           fi
           test -s debug.keystore
           keytool -list -keystore debug.keystore -storepass android -alias androiddebugkey > /dev/null
-          echo "Debug keystore validated successfully."
+          echo "Debug keystore validated."
 
       - name: Setup Gradle cache
         uses: gradle/actions/setup-gradle@v4
@@ -104,30 +105,202 @@ jobs:
       - name: Run unit & Robolectric tests
         run: ./gradlew :app:testDebugUnitTest --stacktrace
 
+      - name: Run Android Lint (Debug)
+        run: ./gradlew :app:lintDebug --stacktrace
+
       - name: Build Debug APK
         run: ./gradlew :app:assembleDebug --stacktrace
 
-      - name: Verify Debug APK artifact exists
-        id: verify_apk
+      - name: Verify Debug APK artifact, package ID, and signature
+        id: verify_debug_apk
+        shell: bash
         run: |
+          set -euo pipefail
           APK_PATH="app/build/outputs/apk/debug/app-debug.apk"
-          test -f "$APK_PATH"
+          test -s "$APK_PATH"
           SIZE=$(ls -lh "$APK_PATH" | awk '{print $5}')
-          echo "Generated DEBUG APK: $APK_PATH ($SIZE)"
+          SDK_ROOT="${ANDROID_SDK_ROOT:-${ANDROID_HOME}}"
+          AAPT2=$(find "$SDK_ROOT/build-tools" -name aapt2 2>/dev/null | sort -V | tail -n 1 || true)
+          APKSIGNER=$(find "$SDK_ROOT/build-tools" -name apksigner 2>/dev/null | sort -V | tail -n 1 || true)
+
+          if [ -n "$AAPT2" ]; then
+            BADGING=$("$AAPT2" dump badging "$APK_PATH" | head -n 1)
+            echo "Badging: $BADGING"
+            echo "$BADGING" | grep -q "name='com.drago.dinoai'"
+          fi
+          if [ -n "$APKSIGNER" ]; then
+            "$APKSIGNER" verify --print-certs "$APK_PATH"
+          fi
+
+          {
+            echo "### Debug APK Build Summary"
+            echo "- **APK Path:** \`$APK_PATH\`"
+            echo "- **Size:** $SIZE"
+            echo "- **Package ID:** \`com.drago.dinoai\`"
+            echo "- **Signing:** Verified debug keystore"
+          } >> "$GITHUB_STEP_SUMMARY"
+
           echo "apk_path=$APK_PATH" >> "$GITHUB_OUTPUT"
 
       - name: Upload Debug APK artifact
         uses: actions/upload-artifact@v4
         with:
           name: drago-dino-ai-debug-apk
-          path: ${{ steps.verify_apk.outputs.apk_path }}
+          path: ${{ steps.verify_debug_apk.outputs.apk_path }}
           if-no-files-found: error
           retention-days: 30
 
-      - name: Upload unit test report on failure
-        if: failure()
+      - name: Upload test & lint reports
+        if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: unit-test-reports
-          path: app/build/test-results/
+          name: drago-dino-ai-debug-reports
+          path: |
+            app/build/test-results/
+            app/build/reports/lint-results-debug.html
+            app/build/reports/lint-results-debug.txt
           if-no-files-found: ignore
+
+  build-release-apk:
+    name: Build Signed Release APK (if secrets configured)
+    needs: build-debug-apk
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Check release signing secrets
+        id: check_secrets
+        shell: bash
+        env:
+          HAS_KS: ${{ secrets.RELEASE_KEYSTORE_BASE64 != '' }}
+          HAS_SP: ${{ secrets.RELEASE_STORE_PASSWORD != '' }}
+          HAS_KP: ${{ secrets.RELEASE_KEY_PASSWORD != '' }}
+        run: |
+          if [ "$HAS_KS" = "true" ] && [ "$HAS_SP" = "true" ] && [ "$HAS_KP" = "true" ]; then
+            echo "configured=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "configured=false" >> "$GITHUB_OUTPUT"
+            {
+              echo "### Release APK Build Skipped"
+              echo "Release signing secrets are not configured in GitHub repository secrets."
+              echo "To build a signed, installable release APK, configure all three secrets (keystore alias must be \`upload\`):"
+              echo "- \`RELEASE_KEYSTORE_BASE64\`"
+              echo "- \`RELEASE_STORE_PASSWORD\`"
+              echo "- \`RELEASE_KEY_PASSWORD\`"
+              echo "No unsigned APK was generated or uploaded."
+            } >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: Set up JDK 21
+        if: steps.check_secrets.outputs.configured == 'true'
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Set up Android SDK
+        if: steps.check_secrets.outputs.configured == 'true'
+        uses: android-actions/setup-android@v3
+        with:
+          cmdline-tools-version: '13114758'
+          accept-android-sdk-licenses: true
+          packages: 'platform-tools'
+
+      - name: Install required Android SDK Platform 37 and Build Tools
+        if: steps.check_secrets.outputs.configured == 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          SDK_ROOT="${ANDROID_SDK_ROOT:-${ANDROID_HOME}}"
+          yes | sdkmanager --sdk_root="$SDK_ROOT" --licenses > /dev/null || true
+
+          PLATFORM_PKG=$(sdkmanager --sdk_root="$SDK_ROOT" --list 2>/dev/null \
+            | awk '/platforms;android-37(\.[0-9]+)?([[:space:]]|$)/ {print $1; exit}')
+          if [ -z "${PLATFORM_PKG:-}" ]; then
+            PLATFORM_PKG="platforms;android-37"
+          fi
+
+          BT_PKG=$(sdkmanager --sdk_root="$SDK_ROOT" --list 2>/dev/null \
+            | awk '/build-tools;37\./ {print $1}' | sort -V | tail -n 1 || true)
+          if [ -z "${BT_PKG:-}" ]; then
+            BT_PKG=$(sdkmanager --sdk_root="$SDK_ROOT" --list 2>/dev/null \
+              | awk '/build-tools;36\./ {print $1}' | sort -V | tail -n 1 || true)
+          fi
+          if [ -z "${BT_PKG:-}" ]; then
+            BT_PKG="build-tools;35.0.0"
+          fi
+
+          sdkmanager --sdk_root="$SDK_ROOT" "platform-tools" "$PLATFORM_PKG" "$BT_PKG"
+
+      - name: Setup Gradle cache
+        if: steps.check_secrets.outputs.configured == 'true'
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Decode release keystore into temporary runner path
+        if: steps.check_secrets.outputs.configured == 'true'
+        shell: bash
+        env:
+          RELEASE_KEYSTORE_BASE64: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
+        run: |
+          set -euo pipefail
+          KS_PATH="${RUNNER_TEMP}/drago-release-upload.jks"
+          printf '%s' "$RELEASE_KEYSTORE_BASE64" | tr -d '\r\n' | base64 -d > "$KS_PATH"
+          chmod 600 "$KS_PATH"
+          echo "KEYSTORE_PATH=$KS_PATH" >> "$GITHUB_ENV"
+
+      - name: Build Signed Release APK
+        if: steps.check_secrets.outputs.configured == 'true'
+        env:
+          STORE_PASSWORD: ${{ secrets.RELEASE_STORE_PASSWORD }}
+          KEY_PASSWORD: ${{ secrets.RELEASE_KEY_PASSWORD }}
+        run: |
+          chmod +x ./gradlew
+          ./gradlew :app:assembleRelease --stacktrace
+
+      - name: Verify Signed Release APK
+        if: steps.check_secrets.outputs.configured == 'true'
+        id: verify_release_apk
+        shell: bash
+        run: |
+          set -euo pipefail
+          APK_PATH="app/build/outputs/apk/release/app-release.apk"
+          test -s "$APK_PATH"
+          SIZE=$(ls -lh "$APK_PATH" | awk '{print $5}')
+          SDK_ROOT="${ANDROID_SDK_ROOT:-${ANDROID_HOME}}"
+          AAPT2=$(find "$SDK_ROOT/build-tools" -name aapt2 2>/dev/null | sort -V | tail -n 1 || true)
+          APKSIGNER=$(find "$SDK_ROOT/build-tools" -name apksigner 2>/dev/null | sort -V | tail -n 1 || true)
+
+          if [ -n "$AAPT2" ]; then
+            BADGING=$("$AAPT2" dump badging "$APK_PATH" | head -n 1)
+            echo "Badging: $BADGING"
+            echo "$BADGING" | grep -q "name='com.drago.dinoai'"
+          fi
+          if [ -n "$APKSIGNER" ]; then
+            "$APKSIGNER" verify --print-certs "$APK_PATH"
+          fi
+
+          {
+            echo "### Release APK Build Summary"
+            echo "- **APK Path:** \`$APK_PATH\`"
+            echo "- **Size:** $SIZE"
+            echo "- **Package ID:** \`com.drago.dinoai\`"
+            echo "- **Signing:** Verified release upload keystore"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+          echo "apk_path=$APK_PATH" >> "$GITHUB_OUTPUT"
+
+      - name: Upload Signed Release APK artifact
+        if: steps.check_secrets.outputs.configured == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: drago-dino-ai-release-apk
+          path: ${{ steps.verify_release_apk.outputs.apk_path }}
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Clean up temporary release keystore
+        if: always() && steps.check_secrets.outputs.configured == 'true'
+        shell: bash
+        run: rm -f "${RUNNER_TEMP}/drago-release-upload.jks"

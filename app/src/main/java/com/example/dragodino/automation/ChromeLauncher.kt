@@ -5,8 +5,8 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
-import android.net.Uri
 import android.os.Build
+import androidx.core.net.toUri
 import com.example.dragodino.core.ChromeCheckResult
 
 /**
@@ -39,7 +39,7 @@ object ChromeLauncher {
                 }
                 val launchIntent = pm.getLaunchIntentForPackage(pkg)
                 if (launchIntent != null) {
-                    val directIntent = Intent(Intent.ACTION_VIEW, Uri.parse(CHROME_DINO_URL)).apply {
+                    val directIntent = Intent(Intent.ACTION_VIEW, CHROME_DINO_URL.toUri()).apply {
                         setPackage(pkg)
                     }
                     val canDirect = directIntent.resolveActivity(pm) != null
@@ -81,7 +81,7 @@ object ChromeLauncher {
         }
 
         // First try direct chrome://dino VIEW intent targeted strictly at Chrome
-        val directIntent = Intent(Intent.ACTION_VIEW, Uri.parse(CHROME_DINO_URL)).apply {
+        val directIntent = Intent(Intent.ACTION_VIEW, CHROME_DINO_URL.toUri()).apply {
             setPackage(check.packageName)
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }
