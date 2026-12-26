@@ -102,14 +102,17 @@ jobs:
       - name: Setup Gradle cache
         uses: gradle/actions/setup-gradle@v4
 
+      - name: Clean build outputs
+        run: ./gradlew --no-daemon clean
+
       - name: Run unit & Robolectric tests
-        run: ./gradlew :app:testDebugUnitTest --stacktrace
+        run: ./gradlew --no-daemon :app:testDebugUnitTest --stacktrace
 
       - name: Run Android Lint (Debug)
-        run: ./gradlew :app:lintDebug --stacktrace
+        run: ./gradlew --no-daemon :app:lintDebug --stacktrace
 
       - name: Build Debug APK
-        run: ./gradlew :app:assembleDebug --stacktrace
+        run: ./gradlew --no-daemon :app:assembleDebug --stacktrace
 
       - name: Verify Debug APK artifact, package ID, and signature
         id: verify_debug_apk
@@ -257,7 +260,7 @@ jobs:
           KEY_PASSWORD: ${{ secrets.RELEASE_KEY_PASSWORD }}
         run: |
           chmod +x ./gradlew
-          ./gradlew :app:assembleRelease --stacktrace
+          ./gradlew --no-daemon :app:assembleRelease --stacktrace
 
       - name: Verify Signed Release APK
         if: steps.check_secrets.outputs.configured == 'true'
